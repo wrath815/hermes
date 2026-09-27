@@ -1,0 +1,25 @@
+name: aegis
+repo: https://github.com/WRATH815/aegis-hermes
+sha: a557813ad4029571181b96a31000e5c8697a7f5a
+description: Mission Control visualizer for the desktop app and dashboard — a live orb that reacts to agent activity,
+  profiles, kanban tasks, recent sessions and a telemetry strip with today's tokens and cost — plus seven themes
+  (Obsidian, Porcelain, Midnight, Amber, Regalia, Sandstone, Nebula) and a boot screen. Read-only; registers no
+  tools, hooks or middleware.
+maintainer: WRATH815
+tier: community
+category: desktop
+requires_hermes: '>=0.21'
+docs_url: https://github.com/WRATH815/aegis-hermes#readme
+version: 0.1.0
+image: https://raw.githubusercontent.com/WRATH815/aegis-hermes/a557813ad4029571181b96a31000e5c8697a7f5a/docs/banner.png
+screenshots:
+  - https://raw.githubusercontent.com/WRATH815/aegis-hermes/a557813ad4029571181b96a31000e5c8697a7f5a/docs/mission-amber.png
+  - https://raw.githubusercontent.com/WRATH815/aegis-hermes/a557813ad4029571181b96a31000e5c8697a7f5a/docs/regalia-agents.png
+  - https://raw.githubusercontent.com/WRATH815/aegis-hermes/a557813ad4029571181b96a31000e5c8697a7f5a/docs/nebula-tasks.png
+  - https://raw.githubusercontent.com/WRATH815/aegis-hermes/a557813ad4029571181b96a31000e5c8697a7f5a/docs/porcelain.png
+platforms: []
+capabilities:
+  provides_tools: []
+  provides_hooks: []
+  provides_middleware: []
+  requires_env: []
