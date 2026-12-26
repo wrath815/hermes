@@ -61,7 +61,7 @@ describe('OverviewLiveCopilot', () => {
     $liveCopilotPaused.set(true)
     renderCopilot()
 
-    expect(screen.getByText('Paused — Esc or move mouse to pause')).toBeTruthy()
+    expect(screen.getByText('Paused — click Resume to continue')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Resume' }))
     expect($liveCopilotPaused.get()).toBe(false)
   })

@@ -20,8 +20,10 @@ describe('deriveCopilotOrbState', () => {
     expect(deriveCopilotOrbState(base)).toBe('idle')
   })
 
-  it('is listening while a voice conversation is open', () => {
-    expect(deriveCopilotOrbState({ ...base, voiceActive: true, voiceStatus: 'listening' })).toBe('listening')
+  it('stays idle when Live Copilot is off, even during voice or TTS', () => {
+    expect(deriveCopilotOrbState({ ...base, voiceActive: true, voiceStatus: 'listening' })).toBe('idle')
+    expect(deriveCopilotOrbState({ ...base, playbackSpeaking: true, voiceStatus: 'speaking' })).toBe('idle')
+    expect(deriveCopilotOrbState({ ...base, computerUseActing: true, paused: true })).toBe('idle')
   })
 
   it('is listening as soon as Live Copilot is enabled', () => {
@@ -29,19 +31,33 @@ describe('deriveCopilotOrbState', () => {
   })
 
   it('is thinking while the model works or transcribes', () => {
-    expect(deriveCopilotOrbState({ ...base, voiceActive: true, voiceStatus: 'thinking' })).toBe('thinking')
-    expect(deriveCopilotOrbState({ ...base, voiceActive: true, voiceStatus: 'transcribing' })).toBe('thinking')
+    expect(
+      deriveCopilotOrbState({ ...base, liveCopilotEnabled: true, voiceActive: true, voiceStatus: 'thinking' })
+    ).toBe('thinking')
+    expect(
+      deriveCopilotOrbState({ ...base, liveCopilotEnabled: true, voiceActive: true, voiceStatus: 'transcribing' })
+    ).toBe('thinking')
   })
 
   it('is speaking while TTS plays', () => {
-    expect(deriveCopilotOrbState({ ...base, voiceActive: true, voiceStatus: 'speaking' })).toBe('speaking')
-    expect(deriveCopilotOrbState({ ...base, playbackSpeaking: true, voiceActive: true })).toBe('speaking')
+    expect(
+      deriveCopilotOrbState({ ...base, liveCopilotEnabled: true, voiceActive: true, voiceStatus: 'speaking' })
+    ).toBe('speaking')
+    expect(deriveCopilotOrbState({ ...base, liveCopilotEnabled: true, playbackSpeaking: true, voiceActive: true })).toBe(
+      'speaking'
+    )
   })
 
   it('is acting while computer_use is executing', () => {
-    expect(deriveCopilotOrbState({ ...base, computerUseActing: true, voiceActive: true, voiceStatus: 'thinking' })).toBe(
-      'acting'
-    )
+    expect(
+      deriveCopilotOrbState({
+        ...base,
+        computerUseActing: true,
+        liveCopilotEnabled: true,
+        voiceActive: true,
+        voiceStatus: 'thinking'
+      })
+    ).toBe('acting')
   })
 
   it('is paused above every other live state', () => {
@@ -49,6 +65,7 @@ describe('deriveCopilotOrbState', () => {
       deriveCopilotOrbState({
         ...base,
         computerUseActing: true,
+        liveCopilotEnabled: true,
         paused: true,
         playbackSpeaking: true,
         voiceActive: true,

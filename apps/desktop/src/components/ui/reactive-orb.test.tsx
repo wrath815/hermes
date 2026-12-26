@@ -54,15 +54,24 @@ describe('ReactiveOrb', () => {
     expect(container.querySelector('canvas')).toBeTruthy()
   })
 
-  it('paints again when mic or playback RMS updates', () => {
+  it('paints again when mic or playback RMS updates', async () => {
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      frames.push(cb)
+
+      return frames.length
+    })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+
     const { ctx } = stubCanvas()
     render(<ReactiveOrb state="listening" />)
     const fills = ctx.fill.mock.calls.length
 
     $copilotMicLevel.set(0.8)
     setVoicePlaybackLevel(0.6)
+    frames.splice(0).forEach(cb => cb(16))
 
-    expect(ctx.fill.mock.calls.length).toBeGreaterThanOrEqual(fills)
+    expect(ctx.fill.mock.calls.length).toBeGreaterThan(fills)
   })
 
   it('draws a still frame and skips the animation loop when motion is reduced', () => {

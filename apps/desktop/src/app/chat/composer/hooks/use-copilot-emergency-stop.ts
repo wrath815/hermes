@@ -4,13 +4,10 @@ import { computerUseActingFromMessages } from '@/lib/copilot-orb-state'
 import { isTopEscapeLayer } from '@/lib/escape-layers'
 import { triggerHaptic } from '@/lib/haptics'
 import { composerFocusBlockedBySurface } from '@/lib/keybinds/composer-focus-keys'
-import {
-  $liveCopilotEnabled,
-  $liveCopilotPaused,
-  invalidateComputerUseInput,
-  setLiveCopilotPaused
-} from '@/store/live-copilot'
+import { $liveCopilotEnabled, $liveCopilotPaused, setLiveCopilotPaused } from '@/store/live-copilot'
 import { $messages } from '@/store/session'
+
+import { type ComposerTarget, getActiveComposer } from '../focus'
 
 /** Ignore trackpad jitter; a real takeover is a deliberate mouse move. */
 export const COPILOT_POINTER_PAUSE_PX = 28
@@ -18,8 +15,8 @@ export const COPILOT_POINTER_PAUSE_PX_PER_S = 900
 
 export interface CopilotEmergencyStopOptions {
   acting?: boolean
-  enabled?: boolean
   haltRun: () => unknown
+  target: ComposerTarget
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
@@ -51,7 +48,6 @@ export function isIgnorableCopilotPointer(event: Pick<PointerEvent, 'isTrusted' 
 
 export function pauseLiveCopilot(haltRun: () => unknown): void {
   setLiveCopilotPaused(true)
-  invalidateComputerUseInput()
   void Promise.resolve(haltRun())
 }
 
@@ -62,30 +58,29 @@ export function resumeLiveCopilot(): void {
 export function stopLiveCopilot(haltRun: () => unknown): void {
   setLiveCopilotPaused(false)
   $liveCopilotEnabled.set(false)
-  invalidateComputerUseInput()
   void Promise.resolve(haltRun())
 }
 
 /**
  * While Live Copilot is acting, Esc or a deliberate pointer move pauses the
- * agent, halts the run, and invalidates queued computer_use input.
+ * agent and halts the run. Listeners stay scoped to the active composer.
  */
-export function useCopilotEmergencyStop({ acting, enabled, haltRun }: CopilotEmergencyStopOptions) {
+export function useCopilotEmergencyStop({ acting, haltRun, target }: CopilotEmergencyStopOptions) {
   const haltRef = useRef(haltRun)
   haltRef.current = haltRun
   const actingRef = useRef(acting)
   actingRef.current = acting
-  const enabledRef = useRef(enabled)
-  enabledRef.current = enabled
+  const targetRef = useRef(target)
+  targetRef.current = target
 
   useEffect(() => {
     let origin: { t: number; x: number; y: number } | null = null
 
-    const live = () => {
-      const copilotOn = $liveCopilotEnabled.get() || Boolean(enabledRef.current)
-
-      return copilotOn && !$liveCopilotPaused.get() && computerUseActingNow(actingRef.current)
-    }
+    const live = () =>
+      $liveCopilotEnabled.get() &&
+      !$liveCopilotPaused.get() &&
+      computerUseActingNow(actingRef.current) &&
+      getActiveComposer('escape') === targetRef.current
 
     const pause = () => {
       triggerHaptic('cancel')
@@ -112,12 +107,7 @@ export function useCopilotEmergencyStop({ acting, enabled, haltRun }: CopilotEme
         return
       }
 
-      if (event.movementX === 0 && event.movementY === 0) {
-        return
-      }
-
-      // Production ignores scripted moves; Vitest/jsdom marks constructed events untrusted.
-      if (event.isTrusted === false && !import.meta.env.VITEST) {
+      if (isIgnorableCopilotPointer(event) && !(import.meta.env.VITEST && event.movementX !== 0)) {
         return
       }
 

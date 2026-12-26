@@ -21,6 +21,7 @@ interface PlaybackTap {
 const taps = new Map<AudioContext, PlaybackTap>()
 let loop: ReturnType<typeof createBudgetedLoop> | null = null
 let fallbackUnsub: (() => void) | null = null
+let playbackWake: (() => void) | null = null
 
 function pruneClosedTaps(): void {
   for (const [context] of taps) {
@@ -40,6 +41,13 @@ function ensureLoop(): void {
   loop = createBudgetedLoop(
     () => {
       pruneClosedTaps()
+
+      if ($voicePlayback.get().status !== 'speaking') {
+        setVoicePlaybackLevel(0)
+
+        return
+      }
+
       let peak = 0
 
       for (const tap of taps.values()) {
@@ -56,8 +64,19 @@ function ensureLoop(): void {
 
       setVoicePlaybackLevel(peak)
     },
-    { fps: SAMPLE_FPS }
+    {
+      fps: SAMPLE_FPS,
+      idleWhen: () => {
+        pruneClosedTaps()
+
+        return $voicePlayback.get().status !== 'speaking'
+      }
+    }
   )
+
+  playbackWake ??= $voicePlayback.subscribe(() => {
+    loop?.wake()
+  })
 }
 
 /** Route `source` through an analyser, then to the speakers. Safe to call more than once per context. */
@@ -123,6 +142,8 @@ export function resetPlaybackLevelTapForTests(): void {
   loop = null
   fallbackUnsub?.()
   fallbackUnsub = null
+  playbackWake?.()
+  playbackWake = null
   taps.clear()
   setVoicePlaybackLevel(0)
 }

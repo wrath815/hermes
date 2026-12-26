@@ -1,6 +1,7 @@
 import { useStore } from '@nanostores/react'
 import { useEffect, useState } from 'react'
 
+import type { ProfileScope } from '@/api/client'
 import { getComputerUseStatus } from '@/api/toolsets'
 import { resumeLiveCopilot, stopLiveCopilot } from '@/app/chat/composer/hooks/use-copilot-emergency-stop'
 import { Button } from '@/components/ui/button'
@@ -9,7 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import { useI18n } from '@/i18n'
 import {
   computerUseActingFromMessages,
-  COPILOT_ORB_STATE_LABEL,
+  COPILOT_ORB_STATE_COPY_KEY,
   deriveCopilotOrbState
 } from '@/lib/copilot-orb-state'
 import { requestVoiceConversationStart } from '@/store/composer'
@@ -30,13 +31,14 @@ export function useCopilotOrbState() {
   const voice = useStore($copilotVoice)
   const playback = useStore($voicePlayback)
   const messages = useStore($messages)
-  const progress = useStore($toolProgress)
-  const acting =
-    computerUseActingFromMessages(messages) ||
-    (Object.keys(progress).length > 0 && computerUseActingFromMessages(messages))
+  useStore($toolProgress)
+
+  if (!enabled) {
+    return 'idle' as const
+  }
 
   return deriveCopilotOrbState({
-    computerUseActing: acting,
+    computerUseActing: computerUseActingFromMessages(messages),
     liveCopilotEnabled: enabled,
     paused,
     playbackSpeaking: playback.status === 'speaking',
@@ -45,7 +47,7 @@ export function useCopilotOrbState() {
   })
 }
 
-export function OverviewLiveCopilot() {
+export function OverviewLiveCopilot({ profile }: { profile?: ProfileScope }) {
   const { t } = useI18n()
   const copy = t.composer
   const enabled = useStore($liveCopilotEnabled)
@@ -57,7 +59,7 @@ export function OverviewLiveCopilot() {
     let cancelled = false
 
     try {
-      void getComputerUseStatus()
+      void getComputerUseStatus(profile)
         .then(status => {
           if (!cancelled) {
             setComputerUseReady(status.ready === true)
@@ -75,7 +77,7 @@ export function OverviewLiveCopilot() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [profile])
 
   const toggle = (on: boolean) => {
     setLiveCopilotEnabled(on)
@@ -84,8 +86,6 @@ export function OverviewLiveCopilot() {
       requestVoiceConversationStart()
     }
   }
-
-  const showLiveChrome = enabled || orbState === 'acting' || paused
 
   return (
     <section className="portal-overview-section portal-overview-live-copilot" data-section="live-copilot">
@@ -96,21 +96,16 @@ export function OverviewLiveCopilot() {
             {computerUseReady === false ? copy.liveCopilotComputerUseUnavailable : copy.liveCopilotHint}
           </p>
         </div>
-        <Switch
-          aria-label={copy.liveCopilot}
-          checked={enabled}
-          onCheckedChange={toggle}
-          size="xs"
-        />
+        <Switch aria-label={copy.liveCopilot} checked={enabled} onCheckedChange={toggle} size="xs" />
       </div>
 
-      {showLiveChrome && (
+      {enabled && (
         <>
           <div className="portal-overview-live-copilot-orb">
             <ReactiveOrb size={72} state={orbState} />
           </div>
           <p aria-live="polite" className="portal-overview-live-copilot-pill" data-state={orbState}>
-            {orbState === 'paused' ? copy.liveCopilotPaused : COPILOT_ORB_STATE_LABEL[orbState]}
+            {copy[COPILOT_ORB_STATE_COPY_KEY[orbState]]}
           </p>
           {paused && (
             <div className="portal-overview-live-copilot-actions">

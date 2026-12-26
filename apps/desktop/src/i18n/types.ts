@@ -3210,6 +3210,11 @@ export interface Translations extends NoticeTranslations, BillingTranslations {
     liveCopilotPaused: string
     liveCopilotResume: string
     liveCopilotStop: string
+    liveCopilotActing: string
+    liveCopilotIdle: string
+    liveCopilotListening: string
+    liveCopilotSpeaking: string
+    liveCopilotThinking: string
     openDirective: string
     queueMessage: string
     steer: string

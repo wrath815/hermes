@@ -6,7 +6,6 @@ import {
   type FormEvent,
   type KeyboardEvent,
   memo,
-  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -23,7 +22,6 @@ import { Slot as ContribSlot } from '@/contrib/react/slot'
 import { useI18n } from '@/i18n'
 import { chatMessageText } from '@/lib/chat-messages'
 import { sanitizeComposerInput } from '@/lib/composer-input-sanitize'
-import { haltPlaybackForBargeIn } from '@/lib/copilot-barge-in'
 import { DATA_IMAGE_URL_RE } from '@/lib/embedded-images'
 import { triggerHaptic } from '@/lib/haptics'
 import { $touchPointer } from '@/lib/touch-interaction'
@@ -41,9 +39,7 @@ import {
   resetBrowseState
 } from '@/store/composer-input-history'
 import { POPOUT_WIDTH_REM } from '@/store/composer-popout'
-import { parkQueuedPrompts } from '@/store/composer-queue'
 import { $hudMode } from '@/store/hud'
-import { publishCopilotMicLevel, publishCopilotVoice, registerCopilotHalt } from '@/store/live-copilot'
 import { $chatOnboardingSolo } from '@/store/onboarding-intro'
 import { useReplyPaused } from '@/store/paused-replies'
 import { sessionBlockingPrompt } from '@/store/prompts'
@@ -89,7 +85,9 @@ import { useComposerDraft } from './hooks/use-composer-draft'
 import { useComposerDrop } from './hooks/use-composer-drop'
 import { useComposerEditorFlush } from './hooks/use-composer-editor-flush'
 import { useComposerEscCancel } from './hooks/use-composer-esc-cancel'
+import { useComposerHaltRun } from './hooks/use-composer-halt-run'
 import { useComposerImageRequests } from './hooks/use-composer-image-requests'
+import { useComposerLiveCopilot } from './hooks/use-composer-live-copilot'
 import { useComposerMetrics } from './hooks/use-composer-metrics'
 import { useComposerPlaceholder } from './hooks/use-composer-placeholder'
 import { useComposerPopout } from './hooks/use-composer-popout'
@@ -100,7 +98,6 @@ import { triggerKeyUpHandler, triggerMouseUpHandler, useComposerTrigger } from '
 import { useComposerUndo } from './hooks/use-composer-undo'
 import { useComposerUrlDialog } from './hooks/use-composer-url-dialog'
 import { useComposerVoice } from './hooks/use-composer-voice'
-import { useCopilotEmergencyStop } from './hooks/use-copilot-emergency-stop'
 import { useEmojiCompletions } from './hooks/use-emoji-completions'
 import { useComposerMicroActions } from './hooks/use-micro-actions'
 import { useMiddlewareSubmit } from './hooks/use-middleware-submit'
@@ -749,25 +746,16 @@ export const ChatBar = memo(function ChatBar({
   // Likewise an Enter still waiting for the busy policy (use-composer-submit).
   const dropHeldEnterRef = useRef<(() => void) | undefined>(undefined)
 
-  const haltRun = useCallback(() => {
-    if (sessionLoading) {
-      return
-    }
-
-    // Barge-in and Stop share this path: talking over TTS or an active run
-    // cuts playback immediately when `voice.barge_in` is armed.
-    haltPlaybackForBargeIn(busy)
-
-    // Every explicit halt says so once, whether it came from the Stop button or an Escape.
-    announceComposer(t.composer.stopAnnouncement)
-    parkQueuedPrompts(activeQueueSessionKeyRef.current)
-    dropHeldEnterRef.current?.()
-    // A steer or note the voice still has in flight is cancelled with the run (its refusal never
-    // resubmits it), and its waiting requests are retired.
-    cancelVoicePendingRef.current?.()
-
-    return onCancel()
-  }, [activeQueueSessionKeyRef, announceComposer, busy, onCancel, sessionLoading, t.composer.stopAnnouncement])
+  const haltRun = useComposerHaltRun({
+    activeQueueSessionKeyRef,
+    announceComposer,
+    busy,
+    cancelVoicePendingRef,
+    dropHeldEnterRef,
+    onCancel,
+    sessionLoading,
+    stopAnnouncement: t.composer.stopAnnouncement
+  })
 
   const { compactPill, foldVoice, minimal, stacked, singleColumn } = useComposerMetrics({
     composerDockRef,
@@ -1514,26 +1502,7 @@ export const ChatBar = memo(function ChatBar({
   })
   cancelVoicePendingRef.current = cancelVoicePending
 
-  useEffect(() => registerCopilotHalt(haltRun), [haltRun])
-
-  useEffect(() => {
-    publishCopilotVoice({
-      active: voiceConversationActive,
-      muted: conversation.muted,
-      status: conversation.status
-    })
-  }, [conversation.muted, conversation.status, voiceConversationActive])
-
-  useEffect(() => {
-    publishCopilotMicLevel(conversation.micLevelStore.get())
-
-    return conversation.micLevelStore.subscribe(publishCopilotMicLevel)
-  }, [conversation.micLevelStore])
-
-  useCopilotEmergencyStop({
-    enabled: voiceConversationActive,
-    haltRun
-  })
+  useComposerLiveCopilot({ conversation, haltRun, target: scope.target, voiceConversationActive })
 
   // Global Esc-to-cancel when the chat (not the composer input) has focus. A recording
   // dictation owns Escape first; otherwise this is the Stop-button halt (parks the queue).

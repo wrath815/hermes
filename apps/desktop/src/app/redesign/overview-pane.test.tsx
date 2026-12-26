@@ -29,6 +29,7 @@ import { $fleetRoster } from '@/store/fleet-roster'
 import { registerGatewayReconnect } from '@/store/gateway-reconnect'
 import { $interfaceMode, setInterfaceMode } from '@/store/interface-mode'
 import { _resetItemIndexForTests } from '@/store/item-index'
+import { $liveCopilotEnabled, resetLiveCopilotForTests } from '@/store/live-copilot'
 import { $overviewContributions } from '@/store/overview-contributions'
 import { closeOverviewPane, openOverviewPane, OVERVIEW_PANE_ID } from '@/store/overview-pane'
 import { $portalAgentAvatars } from '@/store/portal-agent-avatar'
@@ -49,6 +50,7 @@ import {
 import { $lastApprovalContentPane } from '@/store/session-focus'
 import { $shellChoice } from '@/store/shell-variant'
 import { registerToolPanelPane, unregisterToolPanelPane } from '@/store/tool-panel-panes'
+import { $voicePlayback } from '@/store/voice-playback'
 import type { SessionInfo } from '@/types/hermes'
 
 import { $activeOverviewKey, toggleOverviewPane } from './developer-tool-panel'
@@ -163,6 +165,8 @@ afterEach(() => {
   unregisterToolPanelPane('plugin-workspace:hermes-bots:screen:ops')
   $shellChoice.set(null)
   resetLastScreengrabs()
+  resetLiveCopilotForTests()
+  $voicePlayback.set({ audioElement: null, messageId: null, sequence: 0, source: null, status: 'idle' })
   _resetItemIndexForTests()
   vi.restoreAllMocks()
   vi.clearAllMocks()
@@ -460,6 +464,25 @@ describe('OverviewPane', () => {
       )
     )
     expect(screen.getByRole('heading', { name: 'Atlas' })).toBeTruthy()
+  })
+
+  it('keeps the artwork hero when Live Copilot is off, even during TTS', async () => {
+    setSessions([row('quiet', 'Small talk')])
+    setSelectedStoredSessionId('quiet')
+    $liveCopilotEnabled.set(false)
+    $voicePlayback.set({
+      audioElement: null,
+      messageId: 'm1',
+      sequence: 1,
+      source: 'read-aloud',
+      status: 'speaking'
+    })
+
+    const { container } = renderPane()
+
+    await waitFor(() => expect(container.querySelector('.portal-overview-orb .portal-agent-orb')).toBeTruthy())
+    expect(container.querySelector('[data-slot="reactive-orb"]')).toBeNull()
+    expect(container.querySelector('.portal-overview-orb')?.getAttribute('data-live-copilot')).toBeNull()
   })
 
   it('reads a remote agent offline once its gateway’s socket dropped, though the roster last found it reachable', async () => {

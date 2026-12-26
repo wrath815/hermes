@@ -17,6 +17,10 @@ export interface CopilotOrbSignals {
  * and tests share one transition table.
  */
 export function deriveCopilotOrbState(signals: CopilotOrbSignals): CopilotOrbState {
+  if (!signals.liveCopilotEnabled) {
+    return 'idle'
+  }
+
   if (signals.paused) {
     return 'paused'
   }
@@ -37,11 +41,7 @@ export function deriveCopilotOrbState(signals: CopilotOrbSignals): CopilotOrbSta
     return 'listening'
   }
 
-  if (signals.liveCopilotEnabled) {
-    return 'listening'
-  }
-
-  return 'idle'
+  return 'listening'
 }
 
 export function isComputerUseToolName(name: null | string | undefined): boolean {
@@ -85,11 +85,11 @@ export function computerUseActingFromMessages(messages: readonly MessageLike[]):
   return false
 }
 
-export const COPILOT_ORB_STATE_LABEL: Record<CopilotOrbState, string> = {
-  acting: 'Acting',
-  idle: 'Idle',
-  listening: 'Listening',
-  paused: 'Paused — Esc or move mouse to pause',
-  speaking: 'Speaking',
-  thinking: 'Thinking'
-}
+export const COPILOT_ORB_STATE_COPY_KEY = {
+  acting: 'liveCopilotActing',
+  idle: 'liveCopilotIdle',
+  listening: 'liveCopilotListening',
+  paused: 'liveCopilotPaused',
+  speaking: 'liveCopilotSpeaking',
+  thinking: 'liveCopilotThinking'
+} as const

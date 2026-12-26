@@ -42,6 +42,7 @@ import { getCronJobsSnapshotScope } from '@/store/cron'
 import { $fleetRoster } from '@/store/fleet-roster'
 import { activeGatewayConnectionId } from '@/store/gateway'
 import { $showsAdvancedChrome } from '@/store/interface-mode'
+import { $liveCopilotEnabled } from '@/store/live-copilot'
 import { machineReachable, machineRowFactsNow } from '@/store/machine-status'
 import { notifyError } from '@/store/notifications'
 import { $activeOverviewContribution } from '@/store/overview-contributions'
@@ -471,8 +472,9 @@ function OverviewPaneContent() {
   const { pending, toggle } = useRoutineToggle(owner.connectionId, owner.profile)
   const profile = owner.profile ?? ambientProfile
   const { name, orbConnectionId } = useOverviewAgent(owner.connectionId, focusedId, profile)
+  const liveCopilotEnabled = useStore($liveCopilotEnabled)
   const copilotOrbState = useCopilotOrbState()
-  const liveCopilotHero = copilotOrbState !== 'idle'
+  const liveCopilotHero = liveCopilotEnabled
   const [itemFilter, setItemFilter] = useState<'all' | 'artifacts' | 'files' | 'links'>('all')
 
   const openRoutine = (job: (typeof routines)[number]) => {
@@ -580,7 +582,7 @@ function OverviewPaneContent() {
           </section>
         )}
 
-        <OverviewLiveCopilot />
+        <OverviewLiveCopilot profile={profile} />
 
         <OverviewAgentScreen connectionId={owner.connectionId ?? null} profile={profile || 'default'} />
 

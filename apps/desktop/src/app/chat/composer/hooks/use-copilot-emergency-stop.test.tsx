@@ -2,13 +2,10 @@
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import {
-  $computerUseInputGeneration,
-  $liveCopilotEnabled,
-  $liveCopilotPaused,
-  resetLiveCopilotForTests
-} from '@/store/live-copilot'
+import { $liveCopilotEnabled, $liveCopilotPaused, resetLiveCopilotForTests } from '@/store/live-copilot'
 import { $messages } from '@/store/session'
+
+import { markActiveComposer } from '../focus'
 
 import {
   COPILOT_POINTER_PAUSE_PX,
@@ -33,6 +30,7 @@ beforeEach(() => {
   resetLiveCopilotForTests()
   $liveCopilotEnabled.set(true)
   $messages.set([])
+  markActiveComposer('main')
 })
 
 afterEach(() => {
@@ -45,7 +43,7 @@ describe('useCopilotEmergencyStop', () => {
   it('pauses on Esc while computer_use is acting and haltRuns', () => {
     const haltRun = vi.fn()
     actingMessages()
-    renderHook(() => useCopilotEmergencyStop({ enabled: true, haltRun }))
+    renderHook(() => useCopilotEmergencyStop({ haltRun, target: 'main' }))
 
     act(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }))
@@ -53,7 +51,36 @@ describe('useCopilotEmergencyStop', () => {
 
     expect($liveCopilotPaused.get()).toBe(true)
     expect(haltRun).toHaveBeenCalledTimes(1)
-    expect($computerUseInputGeneration.get()).toBe(1)
+  })
+
+  it('does not pause when Live Copilot is off', () => {
+    const haltRun = vi.fn()
+    $liveCopilotEnabled.set(false)
+    actingMessages()
+    renderHook(() => useCopilotEmergencyStop({ haltRun, target: 'main' }))
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }))
+    })
+
+    expect($liveCopilotPaused.get()).toBe(false)
+    expect(haltRun).not.toHaveBeenCalled()
+  })
+
+  it('only the active composer haltRuns when two tiles are mounted', () => {
+    const mainHalt = vi.fn()
+    const tileHalt = vi.fn()
+    actingMessages()
+    renderHook(() => useCopilotEmergencyStop({ haltRun: mainHalt, target: 'main' }))
+    renderHook(() => useCopilotEmergencyStop({ haltRun: tileHalt, target: 'tile:2' }))
+    markActiveComposer('tile:2')
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Escape' }))
+    })
+
+    expect(tileHalt).toHaveBeenCalledTimes(1)
+    expect(mainHalt).not.toHaveBeenCalled()
   })
 
   it('ignores jitter and synthetic pointer events', () => {
@@ -65,7 +92,7 @@ describe('useCopilotEmergencyStop', () => {
   it('pauses after a deliberate trusted pointer travel past the threshold', () => {
     const haltRun = vi.fn()
     actingMessages()
-    renderHook(() => useCopilotEmergencyStop({ enabled: true, haltRun }))
+    renderHook(() => useCopilotEmergencyStop({ haltRun, target: 'main' }))
 
     const move = (x: number, y: number, movementX: number, movementY: number) => {
       window.dispatchEvent(

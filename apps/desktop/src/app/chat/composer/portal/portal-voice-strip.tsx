@@ -207,8 +207,8 @@ export function PortalVoiceStrip({ connectionId, conversation, disabled, profile
       data-speaking={speaking ? '' : undefined}
     >
       <span className="portal-voice-avatar">
-        {conversation.active ? <ReactiveOrb size={32} state={orbState} /> : null}
-        <AgentOrb connectionId={connectionId} profile={profile || undefined} size={conversation.active ? 18 : 32} />
+        {liveCopilot ? <ReactiveOrb size={32} state={orbState} /> : null}
+        <AgentOrb connectionId={connectionId} profile={profile || undefined} size={liveCopilot ? 18 : 32} />
       </span>
       <span className="portal-voice-status" data-slot="portal-voice-status">
         {label}

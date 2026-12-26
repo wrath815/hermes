@@ -23,9 +23,6 @@ export const $copilotVoice = atom<CopilotVoiceSnapshot>({
   status: 'idle'
 })
 
-/** Bumped on emergency stop so any queued renderer-side computer_use input is stale. */
-export const $computerUseInputGeneration = atom(0)
-
 type HaltHandler = () => unknown
 
 let haltHandler: HaltHandler | null = null
@@ -62,13 +59,6 @@ export function publishCopilotMicLevel(level: number): void {
   $copilotMicLevel.set(next)
 }
 
-export function invalidateComputerUseInput(): number {
-  const next = $computerUseInputGeneration.get() + 1
-  $computerUseInputGeneration.set(next)
-
-  return next
-}
-
 export function registerCopilotHalt(handler: HaltHandler): () => void {
   haltHandler = handler
 
@@ -88,6 +78,5 @@ export function resetLiveCopilotForTests(): void {
   $liveCopilotPaused.set(false)
   $copilotMicLevel.set(0)
   $copilotVoice.set({ active: false, muted: false, status: 'idle' })
-  $computerUseInputGeneration.set(0)
   haltHandler = null
 }

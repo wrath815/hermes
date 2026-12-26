@@ -26,6 +26,49 @@ interface Particle {
   twinkle: number
 }
 
+interface OrbColors {
+  amber: string
+  gold: string
+}
+
+interface OrbPaint {
+  acting: boolean
+  amber: string
+  cloud: number
+  cx: number
+  cy: number
+  energy: number
+  gold: string
+  listening: boolean
+  paused: boolean
+  playback: number
+  radius: number
+  reduced: boolean
+  size: number
+  speaking: boolean
+  swirl: number
+  thinking: boolean
+  time: number
+}
+
+const STATE_SWIRL: Record<CopilotOrbState, number> = {
+  acting: 1.35,
+  idle: 0.28,
+  listening: 0.55,
+  paused: 0.28,
+  speaking: 0.9,
+  thinking: 1.8
+}
+
+const STATE_BREATH_HZ: Record<CopilotOrbState, number> = {
+  acting: 3.4,
+  idle: 1.1,
+  listening: 1.1,
+  paused: 1.1,
+  speaking: 1.1,
+  thinking: 2.2
+}
+
 function prefersReducedMotion(): boolean {
   return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
 }
@@ -34,6 +77,13 @@ function readCssColor(name: string, fallback: string): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
 
   return value || fallback
+}
+
+function readOrbColors(): OrbColors {
+  return {
+    amber: readCssColor('--theme-primary', '#d4922a'),
+    gold: readCssColor('--ui-warm', readCssColor('--theme-primary', '#e8b84a'))
+  }
 }
 
 function seedParticles(): Particle[] {
@@ -51,6 +101,98 @@ function seedParticles(): Particle[] {
   })
 }
 
+function orbEnergy(state: CopilotOrbState, mic: number, playback: number): number {
+  if (state === 'speaking') {
+    return playback
+  }
+
+  if (state === 'listening') {
+    return mic
+  }
+
+  return 0.18
+}
+
+function paintGlow(ctx: CanvasRenderingContext2D, paint: OrbPaint) {
+  const glow = ctx.createRadialGradient(paint.cx, paint.cy, paint.radius * 0.08, paint.cx, paint.cy, paint.radius)
+  glow.addColorStop(0, paint.paused ? 'rgba(180, 140, 70, 0.28)' : 'rgba(255, 214, 120, 0.55)')
+  glow.addColorStop(0.45, paint.paused ? 'rgba(140, 100, 40, 0.12)' : 'rgba(232, 168, 64, 0.22)')
+  glow.addColorStop(1, 'rgba(0, 0, 0, 0)')
+  ctx.fillStyle = glow
+  ctx.beginPath()
+  ctx.arc(paint.cx, paint.cy, paint.radius, 0, Math.PI * 2)
+  ctx.fill()
+}
+
+function paintRings(ctx: CanvasRenderingContext2D, paint: OrbPaint) {
+  if (!paint.speaking || paint.reduced) {
+    return
+  }
+
+  for (let ring = 0; ring < 3; ring += 1) {
+    const wave = ((paint.time * 0.7 + ring * 0.28) % 1) * (0.35 + paint.playback * 0.5)
+    ctx.strokeStyle = paint.gold
+    ctx.globalAlpha = (1 - wave) * (0.18 + paint.playback * 0.35)
+    ctx.lineWidth = Math.max(1, paint.size * 0.012)
+    ctx.beginPath()
+    ctx.arc(paint.cx, paint.cy, paint.radius * (0.42 + wave), 0, Math.PI * 2)
+    ctx.stroke()
+  }
+}
+
+function paintParticles(ctx: CanvasRenderingContext2D, particles: Particle[], paint: OrbPaint) {
+  ctx.globalAlpha = 1
+
+  for (const particle of particles) {
+    if (!paint.reduced) {
+      particle.angle += particle.speed * paint.swirl * 0.016
+      particle.twinkle += 0.04
+    }
+
+    const orbit = paint.cloud * particle.radius * (paint.thinking ? 0.78 : 1)
+    const wobble = paint.reduced ? 0 : Math.sin(particle.twinkle) * paint.radius * 0.03
+    const x = paint.cx + Math.cos(particle.angle) * (orbit + wobble)
+    const y = paint.cy + Math.sin(particle.angle * (paint.thinking ? 1.08 : 1)) * (orbit + wobble)
+    const sparkle = 0.45 + paint.energy * 0.55 + (paint.reduced ? 0 : Math.sin(particle.twinkle) * 0.15)
+
+    ctx.globalAlpha = paint.paused ? particle.alpha * 0.35 : Math.min(1, particle.alpha * sparkle)
+    ctx.fillStyle = paint.acting ? paint.amber : paint.gold
+    ctx.beginPath()
+    ctx.arc(
+      x,
+      y,
+      particle.size * (paint.size / 88) * (paint.speaking ? 1 + paint.playback * 0.4 : 1),
+      0,
+      Math.PI * 2
+    )
+    ctx.fill()
+  }
+}
+
+function paintCore(ctx: CanvasRenderingContext2D, paint: OrbPaint) {
+  ctx.globalAlpha = paint.paused ? 0.45 : 0.9
+  const core = ctx.createRadialGradient(paint.cx, paint.cy, 0, paint.cx, paint.cy, paint.radius * (0.22 + paint.energy * 0.08))
+  core.addColorStop(0, paint.paused ? 'rgba(196, 150, 72, 0.7)' : 'rgba(255, 236, 180, 0.95)')
+  core.addColorStop(1, 'rgba(232, 168, 64, 0)')
+  ctx.fillStyle = core
+  ctx.beginPath()
+  ctx.arc(paint.cx, paint.cy, paint.radius * 0.28, 0, Math.PI * 2)
+  ctx.fill()
+}
+
+function paintPausedRing(ctx: CanvasRenderingContext2D, paint: OrbPaint) {
+  if (!paint.paused) {
+    return
+  }
+
+  ctx.globalAlpha = 0.7
+  ctx.strokeStyle = paint.amber
+  ctx.lineWidth = Math.max(1.5, paint.size * 0.02)
+  ctx.beginPath()
+  ctx.arc(paint.cx, paint.cy, paint.radius * 0.78, 0, Math.PI * 2)
+  ctx.stroke()
+}
+
 function paintOrb(
   ctx: CanvasRenderingContext2D,
   particles: Particle[],
@@ -59,87 +201,38 @@ function paintOrb(
   playback: number,
   time: number,
   reduced: boolean,
-  size: number
+  size: number,
+  colors: OrbColors
 ) {
-  const width = size
-  const height = size
-  const cx = width / 2
-  const cy = height / 2
-  const radius = Math.min(width, height) * 0.46
-  const gold = readCssColor('--ui-warm', readCssColor('--theme-primary', '#e8b84a'))
-  const amber = readCssColor('--theme-primary', '#d4922a')
-  const energy = state === 'speaking' ? playback : state === 'listening' ? mic : 0.18
-  const paused = state === 'paused'
-  const acting = state === 'acting'
-  const thinking = state === 'thinking'
-  const speaking = state === 'speaking'
-  const listening = state === 'listening'
-  const breath = reduced ? 0 : Math.sin(time * (acting ? 3.4 : thinking ? 2.2 : 1.1)) * 0.04
-  const cloud = radius * (0.72 + breath + (listening ? mic * 0.16 : 0) + (speaking ? playback * 0.22 : 0))
-  const swirl = thinking ? 1.8 : acting ? 1.35 : speaking ? 0.9 : listening ? 0.55 : 0.28
-
-  ctx.clearRect(0, 0, width, height)
-
-  const glow = ctx.createRadialGradient(cx, cy, radius * 0.08, cx, cy, radius)
-  glow.addColorStop(0, paused ? 'rgba(180, 140, 70, 0.28)' : 'rgba(255, 214, 120, 0.55)')
-  glow.addColorStop(0.45, paused ? 'rgba(140, 100, 40, 0.12)' : 'rgba(232, 168, 64, 0.22)')
-  glow.addColorStop(1, 'rgba(0, 0, 0, 0)')
-  ctx.fillStyle = glow
-  ctx.beginPath()
-  ctx.arc(cx, cy, radius, 0, Math.PI * 2)
-  ctx.fill()
-
-  if (speaking && !reduced) {
-    for (let ring = 0; ring < 3; ring += 1) {
-      const wave = ((time * 0.7 + ring * 0.28) % 1) * (0.35 + playback * 0.5)
-      ctx.strokeStyle = gold
-      ctx.globalAlpha = (1 - wave) * (0.18 + playback * 0.35)
-      ctx.lineWidth = Math.max(1, width * 0.012)
-      ctx.beginPath()
-      ctx.arc(cx, cy, radius * (0.42 + wave), 0, Math.PI * 2)
-      ctx.stroke()
-    }
+  const radius = size * 0.46
+  const energy = orbEnergy(state, mic, playback)
+  const breath = reduced ? 0 : Math.sin(time * STATE_BREATH_HZ[state]) * 0.04
+  const paint: OrbPaint = {
+    acting: state === 'acting',
+    amber: colors.amber,
+    cloud: radius * (0.72 + breath + (state === 'listening' ? mic * 0.16 : 0) + (state === 'speaking' ? playback * 0.22 : 0)),
+    cx: size / 2,
+    cy: size / 2,
+    energy,
+    gold: colors.gold,
+    listening: state === 'listening',
+    paused: state === 'paused',
+    playback,
+    radius,
+    reduced,
+    size,
+    speaking: state === 'speaking',
+    swirl: STATE_SWIRL[state],
+    thinking: state === 'thinking',
+    time
   }
 
-  ctx.globalAlpha = 1
-
-  for (const particle of particles) {
-    if (!reduced) {
-      particle.angle += particle.speed * swirl * 0.016
-      particle.twinkle += 0.04
-    }
-
-    const orbit = cloud * particle.radius * (thinking ? 0.78 : 1)
-    const wobble = reduced ? 0 : Math.sin(particle.twinkle) * radius * 0.03
-    const x = cx + Math.cos(particle.angle) * (orbit + wobble)
-    const y = cy + Math.sin(particle.angle * (thinking ? 1.08 : 1)) * (orbit + wobble)
-    const sparkle = 0.45 + energy * 0.55 + (reduced ? 0 : Math.sin(particle.twinkle) * 0.15)
-
-    ctx.globalAlpha = paused ? particle.alpha * 0.35 : Math.min(1, particle.alpha * sparkle)
-    ctx.fillStyle = acting ? amber : gold
-    ctx.beginPath()
-    ctx.arc(x, y, particle.size * (width / 88) * (speaking ? 1 + playback * 0.4 : 1), 0, Math.PI * 2)
-    ctx.fill()
-  }
-
-  ctx.globalAlpha = paused ? 0.45 : 0.9
-  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, radius * (0.22 + energy * 0.08))
-  core.addColorStop(0, paused ? 'rgba(196, 150, 72, 0.7)' : 'rgba(255, 236, 180, 0.95)')
-  core.addColorStop(1, 'rgba(232, 168, 64, 0)')
-  ctx.fillStyle = core
-  ctx.beginPath()
-  ctx.arc(cx, cy, radius * 0.28, 0, Math.PI * 2)
-  ctx.fill()
-
-  if (paused) {
-    ctx.globalAlpha = 0.7
-    ctx.strokeStyle = amber
-    ctx.lineWidth = Math.max(1.5, width * 0.02)
-    ctx.beginPath()
-    ctx.arc(cx, cy, radius * 0.78, 0, Math.PI * 2)
-    ctx.stroke()
-  }
-
+  ctx.clearRect(0, 0, size, size)
+  paintGlow(ctx, paint)
+  paintRings(ctx, paint)
+  paintParticles(ctx, particles, paint)
+  paintCore(ctx, paint)
+  paintPausedRing(ctx, paint)
   ctx.globalAlpha = 1
 }
 
@@ -164,6 +257,7 @@ export function ReactiveOrb({ className, size = 88, state }: ReactiveOrbProps) {
 
     const particles = seedParticles()
     const reduced = prefersReducedMotion()
+    const colors = readOrbColors()
     const dpr = Math.max(1, window.devicePixelRatio || 1)
     canvas.width = Math.round(size * dpr)
     canvas.height = Math.round(size * dpr)
@@ -180,7 +274,8 @@ export function ReactiveOrb({ className, size = 88, state }: ReactiveOrbProps) {
         $voicePlaybackLevel.get(),
         now / 1000,
         reduced,
-        size
+        size,
+        colors
       )
     }
 

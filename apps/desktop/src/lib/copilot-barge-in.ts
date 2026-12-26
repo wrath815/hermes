@@ -2,7 +2,10 @@ import { stopVoicePlayback } from '@/lib/voice-playback'
 import { $voicePlayback } from '@/store/voice-playback'
 import { $bargeInEnabled } from '@/store/voice-prefs'
 
-/** Cut TTS when haltRun fires during speech or an active run, if barge-in is armed. */
+/**
+ * Stop/Esc cut TTS when `voice.barge_in` is armed, alongside the existing
+ * voice-conversation barge-in monitor. This does not replace that monitor.
+ */
 export function haltPlaybackForBargeIn(busy: boolean): boolean {
   if (!$bargeInEnabled.get()) {
     return false
