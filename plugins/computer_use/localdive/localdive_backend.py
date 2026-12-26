@@ -7,19 +7,21 @@ backend only captures, grounds, and executes. ``run_task`` is refused unless
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any, Callable, Optional
 
 from tools.computer_use.backend import ActionResult, CaptureResult, ComputerUseBackend, UIElement
-from tools.computer_use.localdive_client import LocalDiveMcpClient, LocalDiveTransport, LocalDiveUnavailable
-from tools.computer_use.localdive_config import LocalDiveSettings, load_localdive_settings
-from tools.computer_use.ollama_unload import OllamaUnloadError, unload_ollama_models
-from tools.computer_use.vram_guard import VramGuardError, check_vram_guard
+
+from .localdive_client import LocalDiveMcpClient, LocalDiveTransport, LocalDiveUnavailable, resolve_command
+from .localdive_config import LocalDiveSettings, load_localdive_settings
+from .ollama_unload import OllamaUnloadError, unload_ollama_models
+from .vram_guard import VramGuardError, check_vram_guard
 
 logger = logging.getLogger(__name__)
 
 # Actions that may load the local eyes model.
-_GROUNDING_TOOLS = frozenset({"locate", "click", "point", "run_task"})
+_GROUNDING_TOOLS = frozenset({"locate", "click", "point", "run_task", "scroll"})
 
 
 class LocalDiveBackend(ComputerUseBackend):
@@ -45,6 +47,8 @@ class LocalDiveBackend(ComputerUseBackend):
         self._elements: list[UIElement] = []
         self._last_app = ""
         self._last_target: dict[str, Any] = {}
+        self.hermes_call_approved = False
+        self.supports_named_target = True
 
     def start(self) -> None:
         if not self.settings.enabled:
@@ -67,7 +71,7 @@ class LocalDiveBackend(ComputerUseBackend):
         if client is not None:
             try:
                 client.stop()
-            except Exception:
+            except (OSError, RuntimeError):
                 logger.debug("localdive mcp stop failed", exc_info=True)
         self._unload()
 
@@ -77,14 +81,15 @@ class LocalDiveBackend(ComputerUseBackend):
         client = self._client
         if client is not None:
             return client.available()
-        from tools.computer_use.localdive_client import resolve_command
         return resolve_command(self.settings.command) is not None
 
     def capture(self, mode: str = "som", app: Optional[str] = None, pid: Optional[int] = None,
                 window_id: Optional[int] = None) -> CaptureResult:
         del pid, window_id  # localdive captures the front window / configured monitor
-        shot = self._call("screenshot", {})
-        controls = self._call("controls", {}) if mode in {"som", "ax"} else {"controls": []}
+        shot = self._require_ok("screenshot", self._call("screenshot", {}))
+        controls = self._call("controls", {}) if mode in {"som", "ax"} else {"ok": True, "controls": []}
+        if mode in {"som", "ax"}:
+            controls = self._require_ok("controls", controls)
         elements = _elements_from_controls(controls)
         self._elements = elements
         self._last_app = str(controls.get("app") or app or "")
@@ -132,14 +137,16 @@ class LocalDiveBackend(ComputerUseBackend):
 
     def scroll(self, *, direction: str, amount: int = 3, element: Optional[int] = None,
                x: Optional[int] = None, y: Optional[int] = None, modifiers: Optional[list[str]] = None,
-               delivery_mode: Optional[str] = None, bring_to_front: bool = False) -> ActionResult:
+               delivery_mode: Optional[str] = None, bring_to_front: bool = False,
+               target: Optional[str] = None) -> ActionResult:
         del x, y, modifiers, delivery_mode, bring_to_front
         self._fence()
         args: dict[str, Any] = {"direction": direction, "amount": max(1, int(amount))}
-        if element is not None:
+        label = (target or "").strip()
+        if not label and element is not None:
             label = self._label_for(element)
-            if label:
-                args["target"] = label
+        if label:
+            args["target"] = label
         return self._action("scroll", "scroll", args)
 
     def type_text(self, text: str, *, delivery_mode: Optional[str] = None,
@@ -155,7 +162,7 @@ class LocalDiveBackend(ComputerUseBackend):
         return self._action("key", "press_keys", {"keys": chord or [keys]})
 
     def list_apps(self) -> list[dict[str, Any]]:
-        controls = self._call("controls", {})
+        controls = self._require_ok("controls", self._call("controls", {}))
         app = str(controls.get("app") or "")
         return [{"name": app, "windows": 1}] if app else []
 
@@ -178,8 +185,6 @@ class LocalDiveBackend(ComputerUseBackend):
         return _result_from_payload("locate", result)
 
     def point(self, target: str, note: str = "") -> ActionResult:
-        # The standalone MCP server has no overlay. Fall back to locate so the
-        # planner still gets coordinates without requiring localdive up.
         pointed = self._call("point", {"target": target, "note": note})
         if pointed.get("ok"):
             return _result_from_payload("point", pointed)
@@ -211,13 +216,15 @@ class LocalDiveBackend(ComputerUseBackend):
 
     def _ensure_client(self) -> LocalDiveTransport:
         if self._client is None:
-            # Hermes approval already ran. confirm_actions keeps localdive's own
-            # risky-action questions; the MCP client accepts them only after that gate.
-            # confirm_actions false starts the server with --allow-risky.
             self._client = LocalDiveMcpClient(
                 self.settings.command, allow_risky=not self.settings.confirm_actions,
             )
         return self._client
+
+    def _sync_approval(self) -> None:
+        client = self._client
+        if isinstance(client, LocalDiveMcpClient):
+            client.hermes_call_approved = bool(self.hermes_call_approved) or not self.settings.confirm_actions
 
     def _call(self, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
         if tool in _GROUNDING_TOOLS:
@@ -228,23 +235,28 @@ class LocalDiveBackend(ComputerUseBackend):
         try:
             if not self._started:
                 self.start()
+            self._sync_approval()
             payload = self._ensure_client().call(tool, arguments)
         except LocalDiveUnavailable as exc:
             return {"ok": False, "error": str(exc), "code": exc.code}
-        except VramGuardError:
-            raise
-        except Exception as exc:
+        except VramGuardError as exc:
+            return {"ok": False, "error": str(exc), "code": exc.code}
+        except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as exc:
             return {"ok": False, "error": f"localdive {tool} failed: {exc}", "code": "localdive_error"}
         if not isinstance(payload, dict):
             return {"ok": False, "error": f"localdive {tool} returned a non-object", "code": "localdive_error"}
         return payload
 
+    def _require_ok(self, tool: str, payload: dict[str, Any]) -> dict[str, Any]:
+        if payload.get("ok"):
+            return payload
+        raise LocalDiveUnavailable(
+            str(payload.get("error") or f"localdive {tool} failed"),
+            code=str(payload.get("code") or "localdive_unavailable"),
+        )
+
     def _action(self, action: str, tool: str, arguments: dict[str, Any]) -> ActionResult:
-        try:
-            payload = self._call(tool, arguments)
-        except VramGuardError as exc:
-            return ActionResult(ok=False, action=action, code=exc.code, message=str(exc))
-        return _result_from_payload(action, payload)
+        return _result_from_payload(action, self._call(tool, arguments))
 
     def _guard(self) -> None:
         check_vram_guard(self.settings.vram_guard, probe=self._vram_probe, fetch=self._busy_fetch)

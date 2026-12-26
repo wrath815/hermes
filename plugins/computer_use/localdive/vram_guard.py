@@ -20,7 +20,7 @@ import urllib.request
 from typing import Any, Callable, Optional
 from urllib.parse import urlparse
 
-from tools.computer_use.localdive_config import VramGuardSettings
+from .localdive_config import VramGuardSettings
 
 Probe = Callable[[], Optional[int]]
 Fetch = Callable[[str, float], Any]

@@ -659,19 +659,23 @@ computer_use:
     command: localdive        # resolved on PATH
     ollama_base_url: http://127.0.0.1:11434
     eyes_model: mertkayacs/deixis-0.8b:q4_k_m
+    brain_model: ""           # unloaded after a delegate task when set
+    decider_model: ""         # unloaded after a delegate task when set
     vram_guard:
       enabled: true
       min_free_mib: 1024
       busy_endpoint: ""       # optional, e.g. http://127.0.0.1:8188/queue
       busy_json_path: queue_running
       busy_check: nonempty
+      timeout_s: 2.0
 ```
 
 In `main_model` mode the model already configured for Hermes plans each step.
 The backend observes with the OS accessibility tree first and uses the local
 vision model only when that tree cannot name the control. It does not load
-localdive's own brain model. `run_task` is exposed only when `mode` is
-`delegate`.
+localdive's own brain model. The shared `computer_use` schema stays the same
+for every backend; `run_task` runs only when `mode` is `delegate`, and any
+other backend returns `unsupported_action`.
 
 Install the `localdive` command separately, then run `hermes computer-use doctor`.
 Destructive or external actions still go through Hermes approvals when

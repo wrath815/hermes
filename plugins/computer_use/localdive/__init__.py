@@ -11,24 +11,24 @@ import sys
 
 from tools.computer_use.backend import ComputerUseBackend, ComputerUseProvider
 
+from .localdive_backend import LocalDiveBackend
+from .localdive_client import resolve_command
+from .localdive_config import load_localdive_settings
+
 
 class LocalDiveProvider(ComputerUseProvider):
     name = "localdive"
     display_name = "localdive (local grounding)"
 
     def create_backend(self, *, permission_mode: str) -> ComputerUseBackend:
-        from tools.computer_use.localdive_backend import LocalDiveBackend
         return LocalDiveBackend(permission_mode=permission_mode)
 
     def is_available(self) -> bool:
         if sys.platform not in ("darwin", "win32", "linux"):
             return False
-        from tools.computer_use.localdive_backend import LocalDiveBackend
         return LocalDiveBackend().is_available()
 
     def doctor(self) -> int:
-        from tools.computer_use.localdive_client import resolve_command
-        from tools.computer_use.localdive_config import load_localdive_settings
         settings = load_localdive_settings()
         print(f"localdive enabled: {settings.enabled}")
         print(f"localdive mode: {settings.mode}")

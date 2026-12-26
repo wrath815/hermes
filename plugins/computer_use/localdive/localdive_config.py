@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping
 from urllib.parse import urlparse
 
+from hermes_cli.config import load_config_readonly
+
 DEFAULT_COMMAND = "localdive"
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_EYES_MODEL = "mertkayacs/deixis-0.8b:q4_k_m"
@@ -50,7 +52,6 @@ class LocalDiveSettings:
         names = [self.eyes_model]
         if self.delegate:
             names.extend(name for name in (self.brain_model, self.decider_model) if name)
-        # Preserve order, drop blanks and duplicates.
         seen: set[str] = set()
         ordered: list[str] = []
         for name in names:
@@ -103,15 +104,15 @@ def _section(config: Mapping[str, Any] | None) -> dict[str, Any]:
 def load_localdive_settings(config: Mapping[str, Any] | None = None) -> LocalDiveSettings:
     """Read ``computer_use.localdive`` from *config* or the active profile."""
     if config is None:
-        from hermes_cli.config import load_config_readonly
-        config = load_config_readonly() or {}
+        loaded = load_config_readonly() or {}
+        config = loaded if isinstance(loaded, Mapping) else {}
     raw = _section(config)
-    guard_raw = raw.get("vram_guard") if isinstance(raw.get("vram_guard"), Mapping) else {}
+    guard_value = raw.get("vram_guard")
+    guard_raw: Mapping[str, Any] = guard_value if isinstance(guard_value, Mapping) else {}
     mode = str(raw.get("mode") or "main_model").strip().lower()
     if mode not in MODES:
         mode = "main_model"
     command = str(raw.get("command") or DEFAULT_COMMAND).strip() or DEFAULT_COMMAND
-    # A bare executable name, or an absolute path the operator configured. Never a baked-in home directory.
     return LocalDiveSettings(
         enabled=_as_bool(raw.get("enabled"), False),
         mode=mode,
@@ -131,12 +132,3 @@ def load_localdive_settings(config: Mapping[str, Any] | None = None) -> LocalDiv
             timeout_s=max(0.1, _as_float(guard_raw.get("timeout_s"), 2.0)),
         ),
     )
-
-
-def localdive_selected(config: Mapping[str, Any] | None = None) -> bool:
-    if config is None:
-        from plugins.computer_use import configured_backend_name
-        return configured_backend_name() == "localdive"
-    computer = config.get("computer_use") if isinstance(config, Mapping) else None
-    backend = computer.get("backend") if isinstance(computer, Mapping) else None
-    return isinstance(backend, str) and backend.strip() == "localdive"

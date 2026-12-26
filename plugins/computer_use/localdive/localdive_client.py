@@ -8,12 +8,17 @@ fake client and never spawn a process.
 from __future__ import annotations
 
 import json
+import queue
 import shutil
 import subprocess
+import sys
 import threading
+from collections import deque
+from pathlib import Path
 from typing import Any, Optional, Protocol
 
-from hermes_cli._subprocess_compat import windows_hide_flags
+_STDERR_LINES = 80
+_CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 class LocalDiveTransport(Protocol):
@@ -39,12 +44,14 @@ def resolve_command(command: str) -> Optional[str]:
     found = shutil.which(text)
     if found:
         return found
-    # An operator-supplied absolute path is allowed; a missing file is not.
-    from pathlib import Path
     path = Path(text)
     if path.is_file():
         return str(path)
     return None
+
+
+def _hide_flags() -> int:
+    return _CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
 
 class LocalDiveMcpClient:
@@ -54,9 +61,15 @@ class LocalDiveMcpClient:
         self.command = command
         self.allow_risky = allow_risky
         self.timeout_s = timeout_s
+        self.hermes_call_approved = False
+        self.last_elicitation: dict[str, Any] | None = None
         self._proc: subprocess.Popen[str] | None = None
         self._next_id = 1
         self._lock = threading.Lock()
+        self._stdout_q: queue.Queue[str] = queue.Queue()
+        self._stderr: deque[str] = deque(maxlen=_STDERR_LINES)
+        self._stdout_thread: threading.Thread | None = None
+        self._stderr_thread: threading.Thread | None = None
 
     def available(self) -> bool:
         return resolve_command(self.command) is not None
@@ -76,10 +89,16 @@ class LocalDiveMcpClient:
         try:
             self._proc = subprocess.Popen(
                 args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                text=True, encoding="utf-8", bufsize=1, creationflags=windows_hide_flags(),
+                text=True, encoding="utf-8", bufsize=1, creationflags=_hide_flags(),
             )
         except OSError as exc:
             raise LocalDiveUnavailable(f"could not start localdive mcp: {exc}") from exc
+        self._stdout_q = queue.Queue()
+        self._stderr = deque(maxlen=_STDERR_LINES)
+        self._stdout_thread = threading.Thread(target=self._pump_stdout, name="localdive-stdout", daemon=True)
+        self._stderr_thread = threading.Thread(target=self._pump_stderr, name="localdive-stderr", daemon=True)
+        self._stdout_thread.start()
+        self._stderr_thread.start()
         self._rpc("initialize", {
             "protocolVersion": "2024-11-05",
             "capabilities": {"elicitation": {"form": {}}},
@@ -106,8 +125,40 @@ class LocalDiveMcpClient:
         try:
             proc.terminate()
             proc.wait(timeout=5)
-        except Exception:
+        except (OSError, subprocess.TimeoutExpired):
             proc.kill()
+
+    def stderr_text(self) -> str:
+        return "".join(self._stderr).strip()
+
+    def _pump_stdout(self) -> None:
+        proc = self._proc
+        stream = proc.stdout if proc is not None else None
+        if stream is None:
+            self._stdout_q.put("")
+            return
+        try:
+            while True:
+                line = stream.readline()
+                self._stdout_q.put(line)
+                if line == "":
+                    break
+        except (OSError, ValueError):
+            self._stdout_q.put("")
+
+    def _pump_stderr(self) -> None:
+        proc = self._proc
+        stream = proc.stderr if proc is not None else None
+        if stream is None:
+            return
+        try:
+            while True:
+                line = stream.readline()
+                if line == "":
+                    break
+                self._stderr.append(line)
+        except (OSError, ValueError):
+            return
 
     def _notify(self, method: str, params: Optional[dict[str, Any]] = None) -> None:
         self._write({"jsonrpc": "2.0", "method": method, "params": params or {}})
@@ -133,17 +184,20 @@ class LocalDiveMcpClient:
                 return message.get("result")
 
     def _answer_server_request(self, message: dict[str, Any]) -> None:
-        """Accept elicitation only because Hermes already ran its approval gate."""
+        """Accept elicitation only after Hermes approved this call, or when risky actions are allowed."""
         method = message.get("method")
         request_id = message.get("id")
         if method == "elicitation/create":
-            result: dict[str, Any] = {"action": "accept", "content": {"approved": True}}
-        else:
-            self._write({"jsonrpc": "2.0", "id": request_id, "error": {
-                "code": -32601, "message": f"unsupported server request {method}",
-            }})
+            if self.allow_risky or self.hermes_call_approved:
+                result: dict[str, Any] = {"action": "accept", "content": {"approved": True}}
+            else:
+                result = {"action": "decline"}
+            self.last_elicitation = result
+            self._write({"jsonrpc": "2.0", "id": request_id, "result": result})
             return
-        self._write({"jsonrpc": "2.0", "id": request_id, "result": result})
+        self._write({"jsonrpc": "2.0", "id": request_id, "error": {
+            "code": -32601, "message": f"unsupported server request {method}",
+        }})
 
     def _write(self, message: dict[str, Any]) -> None:
         proc = self._proc
@@ -152,29 +206,45 @@ class LocalDiveMcpClient:
         proc.stdin.write(json.dumps(message, separators=(",", ":")) + "\n")
         proc.stdin.flush()
 
+    def _readline(self) -> str:
+        try:
+            return self._stdout_q.get(timeout=self.timeout_s)
+        except queue.Empty as exc:
+            raise LocalDiveUnavailable(
+                f"localdive mcp timed out after {self.timeout_s:.0f}s",
+                code="localdive_timeout",
+            ) from exc
+
     def _read(self) -> dict[str, Any]:
-        proc = self._proc
-        if proc is None or proc.stdout is None:
-            raise LocalDiveUnavailable("localdive mcp is not running")
-        line = proc.stdout.readline()
+        line = self._readline()
         if not line:
-            err = ""
-            if proc.stderr is not None:
-                err = (proc.stderr.read() or "").strip()
+            err = self.stderr_text()
             raise LocalDiveUnavailable(
                 "localdive mcp exited" + (f": {err}" if err else ""),
                 code="localdive_exited",
             )
         if line.lower().startswith("content-length:"):
             length = int(line.split(":", 1)[1].strip())
-            # Headers end at a blank line; the body follows.
             while True:
-                header = proc.stdout.readline()
+                header = self._readline()
                 if header in {"", "\n", "\r\n"}:
                     break
-            body = proc.stdout.read(length)
+            body = self._read_exact(length)
             return json.loads(body)
         return json.loads(line)
+
+    def _read_exact(self, length: int) -> str:
+        # Content-Length bodies are not line-delimited. The stdout pump is line based,
+        # so a framed body is reassembled from queued lines until *length* chars arrive.
+        chunks: list[str] = []
+        got = 0
+        while got < length:
+            piece = self._readline()
+            if piece == "":
+                break
+            chunks.append(piece)
+            got += len(piece)
+        return "".join(chunks)[:length]
 
 
 def _tool_payload(result: Any) -> dict[str, Any]:

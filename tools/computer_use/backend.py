@@ -102,6 +102,11 @@ class ComputerUseBackend(ABC):
     # The screen-lease fence for the input action in flight (set by the dispatcher for that call only); backends
     # call it after any device read or focus change they make before input.
     input_fence: Optional[Callable[[], None]] = None
+    # Set by the dispatcher for the approved call in flight. Backends that ask a second
+    # confirmation (localdive elicitation) may read it; others ignore it.
+    hermes_call_approved: bool = False
+    # True only on backends whose click/scroll accept a visible control name.
+    supports_named_target: bool = False
 
     def input_target(self) -> InputTarget:
         """The application and window that will receive input after capture or focus."""

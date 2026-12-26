@@ -595,16 +595,23 @@ def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
                         "A human took over this desktop while the action ran; its result was discarded. "
                         "Tell the user what you need and re-capture once they hand back.")
             _fence()  # input actions never receive fence=; refuse before the device op starts
-            if isinstance(book := getattr(backend, "notebook", None), Notebook):
-                clear = getattr(backend, "_clear_active_target", None)
-                if book.owner is not None and book.owner != (session_id, epoch) and callable(clear):
-                    clear()
-                book.scope(session_id, epoch)
-            if snapshot is not None and not _still_bound(backend, snapshot):
-                return json.dumps({"error": "Window capture changed during approval. Capture again.", "completed": 0})
-            result = _dispatch(backend, action, args, fence=_fence, session_id=session_id or None)
-            _fence()
-            return result
+            # localdive's MCP client accepts a risky-action prompt only for this approved call.
+            if isinstance(backend, ComputerUseBackend):
+                backend.hermes_call_approved = True
+            try:
+                if isinstance(book := getattr(backend, "notebook", None), Notebook):
+                    clear = getattr(backend, "_clear_active_target", None)
+                    if book.owner is not None and book.owner != (session_id, epoch) and callable(clear):
+                        clear()
+                    book.scope(session_id, epoch)
+                if snapshot is not None and not _still_bound(backend, snapshot):
+                    return json.dumps({"error": "Window capture changed during approval. Capture again.", "completed": 0})
+                result = _dispatch(backend, action, args, fence=_fence, session_id=session_id or None)
+                _fence()
+                return result
+            finally:
+                if isinstance(backend, ComputerUseBackend):
+                    backend.hermes_call_approved = False
     except _bd_lease.HumanHasControl as e:
         if session_id:
             _reset_screenshot_dedup(_scoped_sid(session_id))
@@ -695,7 +702,9 @@ def _scroll_xy(args: dict[str, Any]) -> dict[str, Any]:
                 y=coord[1] if coord and coord[1] is not None else None)
 
 def _do_click(backend, action, args, button=None, count=1, **delivery):
-    extra = {"target": args["target"]} if args.get("target") and hasattr(backend, "locate") else {}
+    extra = {}
+    if args.get("target") and backend.supports_named_target:
+        extra["target"] = args["target"]
     return backend.click(element=args.get("element"), **_xy(args), button=button or args.get("button") or "left",
                          click_count=count, modifiers=args.get("modifiers"), **delivery, **extra)
 
@@ -708,8 +717,12 @@ def _do_drag(backend, action, args, **delivery):
                         button=args.get("button", "left"), modifiers=args.get("modifiers"), **delivery)
 
 def _do_scroll(backend, action, args, **delivery):
+    extra = {}
+    if args.get("target") and backend.supports_named_target:
+        extra["target"] = args["target"]
     return backend.scroll(direction=args.get("direction", "down"), amount=int(args.get("amount", 3)),
-                          element=args.get("element"), **_scroll_xy(args), modifiers=args.get("modifiers"), **delivery)
+                          element=args.get("element"), **_scroll_xy(args), modifiers=args.get("modifiers"),
+                          **delivery, **extra)
 
 def _do_capture(backend, action, args, fence=lambda: None, session_id=None, **_):
     app = args.get("app")
